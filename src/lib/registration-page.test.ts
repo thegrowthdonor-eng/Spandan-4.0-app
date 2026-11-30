@@ -11,6 +11,8 @@ import * as status from "./registration-status";
 import * as theme from "./theme-roster";
 import * as operations from "./event-operations";
 import * as categories from "./event-categories";
+import * as sessions from "./manual-event-sessions";
+import * as schedule from "./schedule";
 
 const Dock = () => null;
 const Component = () => null;
@@ -20,11 +22,11 @@ const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKi
 
 type RosterRow = { event_id: string; review_state: string; selection_state: string; student_id: string; student: { full_name: string; participant_category: string; batches: { label: string }; roll_canonical: string } };
 
-async function renderEvent(format: string, options: { gender?: string | null; failed?: boolean; state?: string; opens?: string; verified?: boolean; managesEvent?: boolean; roster?: RosterRow[]; rosterFailed?: boolean } = {}) {
-  const event = { id: "event", edition_id: "edition", slug: "football", title: "Football", category: "sport", format, registration_enabled: true, state: options.state ?? "open", operating_method: "live_matches", summary: "Football", rules_markdown: "Play fairly", venue: "Ground", starts_at: null, ends_at: null, reporting_at: null, application_opens_at: options.opens ?? "2000-01-01T00:00:00Z", application_closes_at: "2099-01-01T00:00:00Z", application_questions: [], eligibility: { division: "boys" }, group_min_size: 2, group_max_size: 15 };
+async function renderEvent(format: string, options: { gender?: string | null; failed?: boolean; state?: string; opens?: string; verified?: boolean; managesEvent?: boolean; roster?: RosterRow[]; rosterFailed?: boolean; whatsapp?: boolean; groupUrl?: string } = {}) {
+  const event = { id: "event", edition_id: "edition", slug: "football", title: "Football", category: "sport", format, registration_enabled: true, registration_source: options.whatsapp ? "whatsapp" : "app", whatsapp_group_url: options.groupUrl ?? null, state: options.state ?? "open", operating_method: "live_matches", summary: "Football", rules_markdown: "Play fairly", venue: "Ground", starts_at: null, ends_at: null, reporting_at: null, application_opens_at: options.opens ?? "2000-01-01T00:00:00Z", application_closes_at: "2099-01-01T00:00:00Z", application_questions: [], eligibility: { division: "boys" }, group_min_size: 2, group_max_size: 15 };
   function query(data: unknown, error: unknown = null) {
     const result = { data, error };
-    const chain = { select: () => chain, eq: () => chain, neq: () => chain, maybeSingle: async () => result, then: (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve) };
+    const chain = { select: () => chain, eq: () => chain, neq: () => chain, order: () => chain, maybeSingle: async () => result, then: (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve) };
     return chain;
   }
   const client = {
@@ -74,6 +76,7 @@ async function renderEvent(format: string, options: { gender?: string | null; fa
     "@/components/spandan-branding": { FestTopNav: Component },
     "../events.css": {},
     "@/lib/event-categories": categories, "@/lib/event-operations": operations,
+    "@/lib/manual-event-sessions": sessions, "@/lib/schedule": schedule,
     "@/lib/theme-roster": theme, "@/lib/registration-status": status,
   };
   const moduleObject = { exports: {} as { default: (props: unknown) => Promise<React.ReactElement> } };
@@ -154,4 +157,12 @@ test("scheduled dates, gender and verification retain distinct registration stat
   const failed = await renderDock("sport", { failed: true });
   assert.equal(failed.status, "Unable to load registration access");
   assert.notEqual(failed.href, "#event-registration");
+});
+
+test("WhatsApp events route registration to the group and keep the in-app form hidden", async () => {
+  const groupUrl = "https://chat.whatsapp.com/TestGroupLink";
+  const dock = await renderDock("sport", { whatsapp: true, groupUrl });
+  assert.equal(dock.href, groupUrl);
+  assert.equal(dock.children, false);
+  assert.equal((await renderDock("sport", { whatsapp: true })).href, null);
 });

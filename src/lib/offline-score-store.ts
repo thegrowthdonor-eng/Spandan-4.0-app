@@ -13,6 +13,7 @@ export type PreparedFixture = {
   startsAt: string | null;
   actualStartedAt?: string | null;
   scoreTemplate: "cricket" | "football" | "badminton" | "basketball" | "set_based" | "generic";
+  internalCricket?: boolean;
   scoreProvider: "internal" | "cricheroes";
   externalScoreUrl: string | null;
   serverVersion: number;

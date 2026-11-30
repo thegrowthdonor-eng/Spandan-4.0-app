@@ -10,6 +10,8 @@ import { AdminEventPicker } from "@/components/admin/event-picker";
 import { CompetitionWorkspacePanel } from "@/components/admin/competition-workspace";
 import type { CompetitionWorkspace } from "@/lib/competition";
 import type { TeamWorkspaceData } from "@/lib/team-contracts";
+import type { ManualRosterData } from "./manual-roster";
+import type { ManualSession } from "@/lib/manual-event-sessions";
 import "./fixtures.css";
 
 export const dynamic = "force-dynamic";
@@ -88,8 +90,15 @@ export default async function FixturesPage({
     loadEventFixtures(client, selected.id),
     client.rpc("list_result_participants", { p_event_id: selected.id }),
     selected.format !== "solo" ? client.rpc("get_team_workspace", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
-    client.from("events").select("venue, starts_at, ends_at, score_template,operating_method").eq("id", selected.id).single(),
+    client.from("events").select("venue, starts_at, ends_at, score_template,operating_method,registration_source,result_unit").eq("id", selected.id).single(),
     client.rpc("competition_workspace", { p_event_id: selected.id }),
+  ]);
+  const supportsSessions = eventDetails?.operating_method === "results_only" || eventDetails?.operating_method === "programme";
+  const [manual, sessions] = await Promise.all([
+    eventDetails?.registration_source === "whatsapp"
+      ? client.rpc("manual_event_roster", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
+    supportsSessions
+      ? client.rpc("manual_event_sessions", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
   ]);
   const teams = teamData as TeamWorkspaceData | null;
   const participants = ((participantData ?? []) as FixtureEntrant[]).map(participant => {
@@ -122,11 +131,13 @@ export default async function FixturesPage({
       {workspaceError && <p role="alert">Competition settings unavailable. Existing match operations remain accessible.</p>}
       {
         <CompetitionWorkspacePanel key={selected.id} initial={(workspace ?? { event: { ...selected,operating_method:eventDetails?.operating_method, registration_enabled:true },staff:true,settings:null,candidates:[],sessions:[],entries:[],rounds:[],placements:[] }) as CompetitionWorkspace}>
-        {fixturesError ? <p role="alert">Match operations unavailable. Refresh to retry.</p> :
+        {fixturesError && !supportsSessions && eventDetails?.operating_method !== "voting" ? <p role="alert">Match operations unavailable. Refresh to retry.</p> :
         <FixturesClient
           key={selected.id}
           event={{
             ...selected,
+            registrationSource: eventDetails?.registration_source,
+            resultUnit: eventDetails?.result_unit,
             operating_method:eventDetails?.operating_method,
             score_template: eventDetails?.score_template ?? selected.score_template,
             venue: defaultVenue,
@@ -135,7 +146,10 @@ export default async function FixturesPage({
           }}
           fixtures={fixtures}
           participants={participants}
-          rosterError={!!(participantError || teamError || detailsError || workspaceError || !eventDetails || !workspace || (selected.format !== "solo" && !teams))}
+          manualRoster={manual.data as ManualRosterData | null}
+          manualSessions={sessions.data as ManualSession[] | null}
+          sessionError={Boolean(sessions.error)}
+          rosterError={!!(participantError || detailsError || manual.error || !eventDetails || (eventDetails.registration_source !== "whatsapp" && (teamError || (selected.format !== "solo" && !teams))))}
           isMainAdmin={summary.isAdmin}
         />}
         </CompetitionWorkspacePanel>

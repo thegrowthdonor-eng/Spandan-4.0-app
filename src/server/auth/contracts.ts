@@ -1,3 +1,4 @@
+import { manualSessionCommand } from "@/lib/manual-event-sessions";
 import { z } from "zod";
 
 /**
@@ -97,7 +98,7 @@ export const bulkSoloSelectionSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
-const fixtureEntrantSchema = z.object({ kind: z.enum(["application", "group"]), id: z.string().uuid() }).strict();
+const fixtureEntrantSchema = z.object({ kind: z.enum(["application", "group", "manual"]), id: z.string().uuid() }).strict();
 const fixtureFields = {
   stage: z.string().trim().min(1).max(100),
   participantA: fixtureEntrantSchema.optional(), participantB: fixtureEntrantSchema.optional(),
@@ -114,6 +115,18 @@ function validateFixture(value: z.infer<typeof fixtureItemSchema>, context: z.Re
 }
 
 export const fixtureCommandSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("manual_session"), eventId: z.string().uuid(), session: manualSessionCommand }),
+  z.object({
+    action: z.literal("save_roster"),
+    eventId: z.string().uuid(),
+    entrants: z.array(z.object({
+      id: z.string().uuid().optional(),
+      name: z.string().trim().min(1).max(100),
+      batchId: z.string().uuid().nullable(),
+      captain: z.string().trim().max(100).nullable(),
+      members: z.array(z.string().trim().min(1).max(100)).max(200),
+    })).min(1).max(100),
+  }),
   z.object({ action: z.literal("start"), fixtureId: z.string().uuid() }),
   z.object({ ...fixtureFields, action: z.literal("create"), eventId: z.string().uuid() }).superRefine(validateFixture),
   z.object({
@@ -223,10 +236,11 @@ export const resultSchema = z.discriminatedUnion("action", [
       placing: z.number().int().min(1),
       applicationId: z.string().uuid().optional().nullable(),
       groupId: z.string().uuid().optional().nullable(),
+      manualEntrantId: z.string().uuid().optional().nullable(),
       batchId: z.string().uuid().optional().nullable(),
       note: z.string().trim().max(500).optional().nullable(),
       finalValue: z.string().trim().regex(/^\d{1,12}(?:\.\d{1,3})?$/).nullable().optional(),
-    }).refine((val) => Boolean(val.applicationId || val.groupId || val.batchId), {
+    }).refine((val) => [val.applicationId, val.groupId, val.manualEntrantId, val.batchId].filter(Boolean).length === 1, {
       message: "Each placing requires a participant, team, or batch.",
     })).min(1),
     reason: z.string().trim().max(500).optional(),

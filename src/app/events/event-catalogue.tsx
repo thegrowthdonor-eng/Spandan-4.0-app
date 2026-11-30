@@ -18,6 +18,7 @@ export type EventCard = {
   category: string;
   format: string;
   registration_enabled: boolean;
+  registration_source?: "app" | "whatsapp";
   summary: string;
   state: string;
   starts_at: string | null;
@@ -205,6 +206,7 @@ function stateLabel(state: string, now: Date, event: EventCard): string {
   if (state === "ongoing") return "In progress";
   if (state === "completed") return "Completed";
   if (state === "cancelled") return "Cancelled";
+  if (status === "whatsapp") return "Registration via WhatsApp";
   return "Registration unavailable";
 }
 
@@ -269,7 +271,7 @@ function EventCardItem({ event, now }: { event: EventCard; now: Date }) {
           <span className="state-dot" /> {stateLabel(event.state, now, event)}
         </span>
         <span className="event-date">{dateLabel(event.starts_at)}</span>
-        {event.registration_enabled && <span className="event-date">{registrationStatus(event, now) === "scheduled" ? `Registration opens ${registrationTime(event.application_opens_at)}` : `Registration closes ${registrationTime(event.application_closes_at)}`}</span>}
+        {event.registration_enabled && event.registration_source !== "whatsapp" && <span className="event-date">{registrationStatus(event, now) === "scheduled" ? `Registration opens ${registrationTime(event.application_opens_at)}` : `Registration closes ${registrationTime(event.application_closes_at)}`}</span>}
         <span className="event-card-action">View event <span aria-hidden="true">→</span></span>
       </div>
     </Link>

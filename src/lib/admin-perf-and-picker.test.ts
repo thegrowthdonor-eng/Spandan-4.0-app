@@ -441,6 +441,7 @@ test("POST /api/admin/fixtures returns canonical updated fixtures on create, res
       parseFixturePayload: (body: unknown) => ({ success: true, command: body }),
     },
     "@/server/env": { hasPublicSupabaseConfiguration: () => true },
+    "next/cache": { revalidatePath: () => undefined },
     "@/server/competition/fixtures": {
       loadEventFixtures: async (_client: unknown, targetEventId: string) => {
         assert.equal(targetEventId, eventId);

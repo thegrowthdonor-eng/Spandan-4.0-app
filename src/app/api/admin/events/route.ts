@@ -24,7 +24,7 @@ export async function POST(request: Request) {
 
   const isFuture = parsed.data.details.startsAt ? new Date(parsed.data.details.startsAt) > new Date() : false;
   if (data?.state === "draft" || (data?.state === "ongoing" && isFuture)) {
-    const targetState = data.registration_enabled ? "open" : "published";
+    const targetState = data.registration_enabled && data.registration_source !== "whatsapp" ? "open" : "published";
     const { error: stateError } = await client.rpc("set_admin_event_state", {
       p_event_id: data.id,
       p_state: targetState,
