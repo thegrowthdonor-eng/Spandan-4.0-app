@@ -17,6 +17,8 @@ import "../events.css";
 import { finalValueLabel, type OperatingMethod } from "@/lib/event-operations";
 import { themeRosterPolicy } from "@/lib/theme-roster";
 import { registrationStatus, registrationTime } from "@/lib/registration-status";
+import { manualSessionLabels, type ManualSession } from "@/lib/manual-event-sessions";
+import { scheduleStatus } from "@/lib/schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +31,8 @@ type EventDetail = {
   category: string;
   format: string;
   registration_enabled: boolean;
+  registration_source?: "app" | "whatsapp";
+  whatsapp_group_url?: string | null;
   operating_method: OperatingMethod;
   summary: string;
   rules_markdown: string;
@@ -140,7 +144,7 @@ async function getEvent(slug: string): Promise<EventDetail | null> {
       async () => {
         const { data, error } = await createPublicClient()
           .from("events")
-          .select("id,edition_id,slug,title,category,format,registration_enabled,operating_method,summary,rules_markdown,venue,state,starts_at,ends_at,reporting_at,application_opens_at,application_closes_at,roster_lock_at,waitlist_enabled,application_capacity,application_questions,poster_url,eligibility,group_min_size,group_max_size")
+          .select("id,edition_id,slug,title,category,format,registration_enabled,registration_source,whatsapp_group_url,operating_method,summary,rules_markdown,venue,state,starts_at,ends_at,reporting_at,application_opens_at,application_closes_at,roster_lock_at,waitlist_enabled,application_capacity,application_questions,poster_url,eligibility,group_min_size,group_max_size")
           .eq("slug", slug)
           .maybeSingle();
 
@@ -149,7 +153,7 @@ async function getEvent(slug: string): Promise<EventDetail | null> {
         // Resilient fallback if poster_url migration is not yet applied
         const fallback = await createPublicClient()
           .from("events")
-          .select("id,edition_id,slug,title,category,format,registration_enabled,operating_method,summary,rules_markdown,venue,state,starts_at,ends_at,reporting_at,application_opens_at,application_closes_at,roster_lock_at,waitlist_enabled,application_capacity,application_questions,eligibility,group_min_size,group_max_size")
+          .select("id,edition_id,slug,title,category,format,registration_enabled,registration_source,whatsapp_group_url,operating_method,summary,rules_markdown,venue,state,starts_at,ends_at,reporting_at,application_opens_at,application_closes_at,roster_lock_at,waitlist_enabled,application_capacity,application_questions,eligibility,group_min_size,group_max_size")
           .eq("slug", slug)
           .maybeSingle();
         if (fallback.error) throw new Error(fallback.error.message);
@@ -333,14 +337,22 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
   const event = await getEvent((await params).slug);
   if (!event) notFound();
 
-  const [eventResult, eventManagers, publicParticipants] = await Promise.all([
+  const publicClient = createPublicClient();
+  const [eventResult, eventManagers, publicParticipants, fixtureResult, sessionResult] = await Promise.all([
     getEventResult(event.id),
     getEventManagers(event.id, event.category),
-    event.registration_enabled ? getPublicParticipants(event.id) : null,
+    event.registration_enabled && event.registration_source !== "whatsapp" ? getPublicParticipants(event.id) : null,
+    ["live_matches", "fixtures_only"].includes(event.operating_method ?? "")
+      ? publicClient.from("fixtures").select("id,stage,participant_a_label,participant_b_label,venue,reporting_at,starts_at,state")
+        .eq("event_id", event.id).neq("state", "draft").order("starts_at") : null,
+    ["programme", "results_only"].includes(event.operating_method ?? "")
+      ? publicClient.rpc("manual_event_sessions", { p_event_id: event.id }) : null,
   ]);
 
+  const eventSessions = (sessionResult?.data ?? []) as ManualSession[];
   const now = new Date();
   const effectiveState = event.state;
+  const whatsappRegistration = event.registration_enabled && event.registration_source === "whatsapp";
   const registration = registrationStatus(event, now);
   const appOpen = registration === "open";
 
@@ -423,6 +435,11 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
     dockTone = "status";
   } else if (!event.registration_enabled) {
     dockStatus = "Information only"; dockLabel = "No registration required"; dockHref = null; dockTone = "status";
+  } else if (whatsappRegistration) {
+    dockStatus = "Registration via WhatsApp";
+    dockLabel = event.whatsapp_group_url ? "Open WhatsApp group" : "Contact your event coordinator";
+    dockHref = event.whatsapp_group_url ?? null;
+    dockTone = dockHref ? "open" : "status";
   } else if (seniorConfirmed) {
     dockStatus = "Confirmed"; dockLabel = "View in My Fest"; dockHref = "/my-fest"; dockTone = "status";
   } else if (existingApplication) {
@@ -499,7 +516,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
             <span className="event-category-pill">{eventCategoryLabel(event.category)}</span>
             {event.registration_enabled&&showFormatBadge && <span className="event-format-pill">{performance ? (event.group_min_size === 1 ? (event.group_max_size === 2 ? "Solo / duo" : "Solo / duo / group") : "Performance") : event.format}</span>}
           </div>
-          {event.registration_enabled && <EventParticipantsDialog
+          {event.registration_enabled && !whatsappRegistration && <EventParticipantsDialog
             eventTitle={event.title}
             participants={publicParticipants}
             approvedRegistrationsHref={canManageEvent ? `/admin/review?event=${event.id}&status=approved` : undefined}
@@ -555,7 +572,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
           <div>
             <dt>{event.registration_enabled?"Applications":"Attendance"}</dt>
             <dd>
-              {!event.registration_enabled?"No registration required":appOpen
+              {!event.registration_enabled?"No registration required":whatsappRegistration?"Via WhatsApp":appOpen
                 ? `Closes ${datetime(event.application_closes_at)}${event.waitlist_enabled ? " · waitlist possible" : ""}`
                 : event.application_opens_at && now < new Date(event.application_opens_at)
                   ? `Opens ${datetime(event.application_opens_at)}`
@@ -564,6 +581,35 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
           </div>
         </dl>
       </section>
+
+      {(fixtureResult?.data?.length ?? 0) > 0 && <section className="event-managed-by" aria-labelledby="event-fixtures">
+        <div className="event-managed-by-heading">
+          <p className="eyebrow">Match schedule</p>
+          <h2 id="event-fixtures">Fixtures</h2>
+          {event.operating_method === "live_matches" && <Link href="/live">Open live scores →</Link>}
+        </div>
+        <ul>{fixtureResult?.data?.map(fixture => <li key={fixture.id}>
+          <strong>{fixture.participant_a_label} vs {fixture.participant_b_label}</strong>
+          <p>{fixture.stage} · {datetime(fixture.starts_at)}{fixture.venue ? ` · ${fixture.venue}` : ""} · {scheduleStatus(fixture.state)}</p>
+          {fixture.reporting_at && <p>Reporting {datetime(fixture.reporting_at)}</p>}
+        </li>)}</ul>
+      </section>}
+      {eventSessions.length > 0 && <section className="event-managed-by" aria-labelledby="event-sessions">
+        <div className="event-managed-by-heading"><h2 id="event-sessions">Event sessions</h2></div>
+        {eventSessions.map(session => <details key={session.id} open={session.state === "completed"}>
+          <summary>{session.title} · {manualSessionLabels[session.kind]} · {scheduleStatus(session.state)}</summary>
+          <p>{datetime(session.starts_at)} · {session.venue}</p>
+          {session.reporting_at && <p>Reporting {datetime(session.reporting_at)}</p>}
+          <ol>{[...session.entrants].sort((a, b) => session.state === "completed"
+            ? (a.placing ?? Infinity) - (b.placing ?? Infinity) || a.position - b.position : a.position - b.position
+          ).map(entrant => <li key={entrant.id}>
+            {entrant.label}
+            {session.state === "completed" && ` · ${entrant.status === "valid" ? `Place ${entrant.placing}` : entrant.status === "dq" ? "DSQ" : entrant.status.toUpperCase()}`}
+            {entrant.value != null && ` · ${finalValueLabel(String(entrant.value), session.unit)}`}
+            {entrant.kills != null && ` · ${entrant.kills} kills`}
+          </li>)}</ol>
+        </details>)}
+      </section>}
 
       {/* Official Results & Podium Showcase */}
       {eventResult && (eventResult.positions.length > 0 || eventResult.podium_photo_url) && (
@@ -646,15 +692,15 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
       )}
 
       <section className="event-managed-by"><div className="event-managed-by-heading"><p className="eyebrow">Event updates</p><h2>{event.operating_method==="voting"?"Entries & public voting":"Schedule & official updates"}</h2><p>{event.operating_method==="voting"?"View approved work, submit your entry and vote during the announced window.":event.operating_method==="programme"?"Find the programme details and follow festival gallery updates.":"Check your event timings and published award positions."}</p><Link href={event.operating_method==="voting"?`/competition/${event.id}`:"/schedule"}>{event.operating_method==="voting"?"Open entries & voting →":"View schedule →"}</Link>{event.operating_method==="programme"&&<Link href="/gallery">Open gallery →</Link>}</div></section>
-      {!senior&&event.registration_enabled&&event.format === "pair" && <section className="event-managed-by"><div className="event-managed-by-heading"><p className="eyebrow">Choose your partner</p><h2>Register first, then pair up.</h2><p>Both students register individually, then choose each other through an invitation. Both registrations and the final pair need coordinator approval.</p><Link href={`/my-fest/teams?event=${event.id}`}>Invite partner / View invitations →</Link></div></section>}
-      {(!senior&&event.registration_enabled&&["sport", "group"].includes(event.format)) && <section className="event-managed-by"><div className="event-managed-by-heading"><p className="eyebrow">{performance ? "Your performance" : "Your squad"}</p><p>{performance ? "Every performer registers individually. After approval, the coordinator appoints a performance lead, who proposes the performance name and members for final roster approval. Solo performers select only themselves. Each student can join one final performance per event. Stage results are not published in the app." : "Register to be considered. The appointed captain or group leader proposes members; the coordinator confirms the final roster."}</p><Link href={`/my-fest/teams?event=${event.id}`}>{performance ? "My performance / Lead workspace \u2192" : "My team / Leader workspace \u2192"}</Link></div></section>}
+      {!senior&&!whatsappRegistration&&event.registration_enabled&&event.format === "pair" && <section className="event-managed-by"><div className="event-managed-by-heading"><p className="eyebrow">Choose your partner</p><h2>Register first, then pair up.</h2><p>Both students register individually, then choose each other through an invitation. Both registrations and the final pair need coordinator approval.</p><Link href={`/my-fest/teams?event=${event.id}`}>Invite partner / View invitations →</Link></div></section>}
+      {(!senior&&!whatsappRegistration&&event.registration_enabled&&["sport", "group"].includes(event.format)) && <section className="event-managed-by"><div className="event-managed-by-heading"><p className="eyebrow">{performance ? "Your performance" : "Your squad"}</p><p>{performance ? "Every performer registers individually. After approval, the coordinator appoints a performance lead, who proposes the performance name and members for final roster approval. Solo performers select only themselves. Each student can join one final performance per event. Stage results are not published in the app." : "Register to be considered. The appointed captain or group leader proposes members; the coordinator confirms the final roster."}</p><Link href={`/my-fest/teams?event=${event.id}`}>{performance ? "My performance / Lead workspace \u2192" : "My team / Leader workspace \u2192"}</Link></div></section>}
       {event.registration_enabled&&<EventRegistrationDock
         eventTitle={event.title}
         status={dockStatus}
         label={dockLabel}
         href={dockHref}
         tone={dockTone}
-        questionCount={questions.length}
+        questionCount={whatsappRegistration ? 0 : questions.length}
       >
         {dockHref === "#event-registration" && (
           <>

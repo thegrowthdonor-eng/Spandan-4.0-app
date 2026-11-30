@@ -1,6 +1,7 @@
 type RegistrationEvent = {
   state: string;
   registration_enabled: boolean;
+  registration_source?: "app" | "whatsapp";
   application_opens_at: string | null;
   application_closes_at: string | null;
 };
@@ -9,6 +10,7 @@ export function registrationStatus(event: RegistrationEvent, now = new Date()) {
   if (event.state === "cancelled") return "cancelled";
   if (event.state === "completed") return "completed";
   if (!event.registration_enabled) return "information";
+  if (event.registration_source === "whatsapp") return "whatsapp";
   if (event.state === "closed") return "closed";
   const opens = event.application_opens_at ? Date.parse(event.application_opens_at) : NaN;
   const closes = event.application_closes_at ? Date.parse(event.application_closes_at) : NaN;
@@ -23,6 +25,7 @@ export function registrationTime(value: string | null) {
 }
 
 const registrationErrors = {
+  whatsapp: { status: 409, error: "This event takes registrations through WhatsApp." },
   scheduled: { status: 409, error: "Registration has not opened yet. Check the opening date shown on this event." },
   closed: { status: 409, error: "Registration is closed for this event." },
   unavailable: { status: 409, error: "This event is not accepting registrations." },

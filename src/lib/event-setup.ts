@@ -9,6 +9,8 @@ export const eventDetailsSchema = z.object({
   category: z.enum(["sport", "cultural", "literary", "creative", "other"]),
   format: z.enum(["solo", "pair", "group", "sport"]),
   registrationEnabled: z.boolean().default(true),
+  registrationSource: z.enum(["app", "whatsapp"]).optional(),
+  whatsappGroupUrl: z.string().trim().regex(/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]{5,100}$/, "Enter a WhatsApp group invitation link.").nullable().optional(),
   scoreTemplate: z.enum(["generic", "cricket", "football", "basketball", "badminton", "set_based"]),
   summary: z.string().trim().max(600), rules: z.string().trim().max(20000),
   venue: z.string().trim().max(160), capacity: z.number().int().positive().nullable(),

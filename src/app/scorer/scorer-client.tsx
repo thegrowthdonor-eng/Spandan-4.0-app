@@ -105,7 +105,7 @@ export function OfflineScorer() {
       latest.lastSyncedAt = new Date().toISOString();
       latest.syncError = null;
       await putOfflineFixture(latest); setRecord({ ...latest });
-      setMessage(latest.pending ? "Earlier checkpoint synced; newer device changes remain queued." : latest.fixture.scoreTemplate === "cricket" ? "Synced privately. Reconcile with CricHeroes before publishing." : "Synced to Live Ground.");
+      setMessage(latest.pending ? "Earlier checkpoint synced; newer device changes remain queued." : (latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket) ? "Synced privately. Reconcile with CricHeroes before publishing." : "Synced to Live Ground.");
     } catch {
       setMessage("Network unavailable. Score remains saved on this device.");
     } finally { setSyncing(false); }
@@ -135,7 +135,7 @@ export function OfflineScorer() {
       ...latest, payload, status, localRevision: nextRevision,
       history: [{ payload: latest.payload, status: latest.status }, ...latest.history].slice(0, 30),
       pending: { clientMutationId: crypto.randomUUID(), localRevision: nextRevision, scorePayload: payload, status,
-        provisional: latest.fixture.scoreTemplate === "cricket", recordedAt: new Date().toISOString() },
+        provisional: (latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket), recordedAt: new Date().toISOString() },
       syncError: null,
     };
     await putOfflineFixture(next); setRecord(next); setMessage(navigator.onLine ? "Saved on this device; sync queued." : "Saved on this device. Waiting for internet.");
@@ -155,7 +155,7 @@ export function OfflineScorer() {
     const nextRevision = record.localRevision + 1;
     const next: OfflineFixtureRecord = { ...record, payload: previous.payload, status: previous.status, history: rest, localRevision: nextRevision,
       pending: { clientMutationId: crypto.randomUUID(), localRevision: nextRevision, scorePayload: previous.payload, status: previous.status,
-        provisional: record.fixture.scoreTemplate === "cricket", recordedAt: new Date().toISOString() }, syncError: null };
+        provisional: record.fixture.scoreTemplate === "cricket" && !record.fixture.internalCricket, recordedAt: new Date().toISOString() }, syncError: null };
     await putOfflineFixture(next); setRecord(next); setMessage("Previous local score restored; sync queued.");
     if (syncTimer.current) clearTimeout(syncTimer.current);
     syncTimer.current = setTimeout(() => void sync(), 0);
@@ -190,7 +190,7 @@ export function OfflineScorer() {
   }
 
   async function reconcileCricket() {
-    if (!record || record.fixture.scoreTemplate !== "cricket" || record.pending) { setMessage("Sync the device score before reconciliation."); return; }
+    if (!record || record.fixture.scoreTemplate !== "cricket" || record.fixture.internalCricket || record.pending) { setMessage("Sync the device score before reconciliation."); return; }
     try {
       const response = await fetch("/api/admin/fixtures/reconcile-cricket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fixtureId: record.id, url: cricHeroesUrl }) });
       const body = await response.json() as { error?: string };
@@ -234,7 +234,7 @@ export function OfflineScorer() {
     {["generic", "badminton", "set_based"].includes(f.scoreTemplate) && <label className={styles.summary}>Outcome<select aria-label="Match outcome" value={String(p.winner ?? "")} onChange={e => change("winner", e.target.value)}><option value="">Select outcome</option><option>{f.participantALabel}</option><option>{f.participantBLabel}</option>{f.scoreTemplate === "generic" && <option value="Draw">Draw</option>}</select></label>}
 
     <label className={styles.summary}>Ground update / outcome<textarea maxLength={500} value={String(p.summary ?? "")} onChange={e => change("summary",e.target.value)} placeholder="Short public match update" /></label>
-    {f.scoreTemplate === "cricket" && <div className={styles.providerNote}><p>CricHeroes is the official cricket source. Offline scores stay private until this device score is checked against the official scorecard.</p><div className={styles.providerForm}><input type="url" value={cricHeroesUrl} onChange={event => setCricHeroesUrl(event.target.value)} placeholder="https://cricheroes.com/…"/><button type="button" disabled={Boolean(record.pending) || !online || !cricHeroesUrl} onClick={() => void reconcileCricket()}>Reconciled &amp; publish</button></div></div>}
+    {f.scoreTemplate === "cricket" && !f.internalCricket && <div className={styles.providerNote}><p>CricHeroes is the official cricket source. Offline scores stay private until this device score is checked against the official scorecard.</p><div className={styles.providerForm}><input type="url" value={cricHeroesUrl} onChange={event => setCricHeroesUrl(event.target.value)} placeholder="https://cricheroes.com/…"/><button type="button" disabled={Boolean(record.pending) || !online || !cricHeroesUrl} onClick={() => void reconcileCricket()}>Reconciled &amp; publish</button></div></div>}
     <footer className={styles.actions}><button type="button" onClick={exportRecovery}>Download recovery copy</button><label className={styles.importButton}>Import recovery<input type="file" accept="application/json,.json" onChange={event => { const file = event.target.files?.[0]; if (file) void importRecovery(file); }} /></label><button type="button" onClick={() => void release()}>Release this device</button></footer>
     <p className={styles.message} aria-live="polite">{message}</p>
   </div>;

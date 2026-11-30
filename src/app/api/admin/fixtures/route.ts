@@ -5,6 +5,7 @@ import { type ScoreTemplate, validateScore } from "@/server/competition/scores";
 import { parseFixturePayload } from "@/server/competition/fixture-request";
 import { hasPublicSupabaseConfiguration } from "@/server/env";
 import { loadEventFixtures } from "@/server/competition/fixtures";
+import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/server/supabase/admin";
 
 export const runtime = "nodejs";
@@ -18,6 +19,7 @@ async function withCanonicalFixtures(
   payload: Record<string, unknown>
 ) {
   if (!eventId) return NextResponse.json(payload, { headers });
+  revalidatePath("/schedule");
   const loaded = await loadEventFixtures(client, eventId);
   return NextResponse.json(loaded.error ? payload : { ...payload, fixtures: loaded.fixtures }, { headers });
 }
@@ -109,6 +111,37 @@ export async function POST(request: Request) {
 
   if (!(await client.auth.getUser()).data.user) return denied;
 
+  if (command.action === "manual_session") {
+    const { action, ...details } = command.session;
+    const { data, error } = await client.rpc("save_manual_event_session", {
+      p_event_id: command.eventId,
+      p_action: action,
+      p_data: details,
+    });
+    if (error?.code === "42501") return denied;
+    if (error) {
+      const status = error.code === "PT409" ? 409 : ["22023", "23505", "23514"].includes(error.code) ? 400 : 503;
+      return NextResponse.json({ error: status === 503 ? "Unable to save the session. Try again." : error.message }, { status, headers });
+    }
+    revalidatePath("/schedule");
+    return NextResponse.json({ ok: true, sessions: data }, { headers });
+  }
+
+  if (command.action === "save_roster") {
+    const { data, error } = await client.rpc("save_manual_event_entrants", {
+      p_event_id: command.eventId,
+      p_entrants: command.entrants,
+    });
+    if (error?.code === "42501") return denied;
+    if (error) {
+      const conflict = ["23505", "55000"].includes(error.code);
+      const message = error.code === "23505" ? "This name is already used for that batch." :
+        conflict || error.code === "22023" ? error.message : "Unable to save the manual roster. Try again.";
+      return NextResponse.json({ error: message }, { status: conflict ? 409 : error.code === "22023" ? 400 : 503, headers });
+    }
+    return NextResponse.json({ ok: true, roster: data }, { headers });
+  }
+
   if (command.action === "start") {
     return NextResponse.json({error:"Reload the app and use Start & Score. A scoring device must be prepared atomically with match start."},{status:400,headers});
   }
@@ -191,10 +224,10 @@ export async function POST(request: Request) {
     }
 
     const admin = createAdminClient();
-    const { data: fixtureInfo } = await admin.from("fixtures").select("events(id, state, starts_at, registration_enabled)").eq("id", command.fixtureId).single();
-    const ev = fixtureInfo?.events as unknown as { id: string; state: string; starts_at: string | null; registration_enabled: boolean } | null;
+    const { data: fixtureInfo } = await admin.from("fixtures").select("events(id, state, starts_at, registration_enabled, registration_source)").eq("id", command.fixtureId).single();
+    const ev = fixtureInfo?.events as unknown as { id: string; state: string; starts_at: string | null; registration_enabled: boolean; registration_source?: string } | null;
     if (ev && ev.state === "ongoing" && ev.starts_at && new Date(ev.starts_at) > new Date()) {
-      await admin.from("events").update({ state: ev.registration_enabled ? "open" : "published" }).eq("id", ev.id);
+      await admin.from("events").update({ state: ev.registration_enabled && ev.registration_source !== "whatsapp" ? "open" : "published" }).eq("id", ev.id);
     }
 
     return NextResponse.json({ ok: true, data }, { headers });
@@ -255,9 +288,9 @@ export async function POST(request: Request) {
       }
     }
 
-    const { data: ev } = await admin.from("events").select("id, state, starts_at, registration_enabled").eq("id", targetFixture.event_id).single();
+    const { data: ev } = await admin.from("events").select("id, state, starts_at, registration_enabled, registration_source").eq("id", targetFixture.event_id).single();
     if (ev && ev.state === "ongoing" && ev.starts_at && new Date(ev.starts_at) > new Date()) {
-      await admin.from("events").update({ state: ev.registration_enabled ? "open" : "published" }).eq("id", ev.id);
+      await admin.from("events").update({ state: ev.registration_enabled && ev.registration_source !== "whatsapp" ? "open" : "published" }).eq("id", ev.id);
     }
 
     return withCanonicalFixtures(client, targetFixture.event_id as string, { ok: true, deleted: true });
@@ -267,7 +300,7 @@ export async function POST(request: Request) {
     const { data, error } = await client.rpc("bulk_create_roster_fixtures", { p_event_id: command.eventId, p_fixtures: command.fixtures });
     if (error) {
       if (["42501", "28000"].includes(error.code)) return denied;
-      return NextResponse.json({ error: ["22023", "23514", "22P02", "22007"].includes(error.code) ? "No fixtures were created. Check the opponents and match times, refresh the roster, and retry." : "Unable to create fixtures. No partial schedule was saved." }, { status: 409, headers });
+      return NextResponse.json({ error: error.code === "22023" ? `No fixtures were created. ${error.message}` : ["23514", "22P02", "22007"].includes(error.code) ? "No fixtures were created. Check the opponents and match times, refresh the roster, and retry." : "Unable to create fixtures. No partial schedule was saved." }, { status: 409, headers });
     }
     return withCanonicalFixtures(client, command.eventId, { ok: true, createdCount: (data ?? []).length });
   }
