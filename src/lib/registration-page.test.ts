@@ -73,6 +73,7 @@ async function renderEvent(format: string, options: { gender?: string | null; fa
     "../apply-button": { ApplyButton: Component },
     "../event-registration-dock": { EventRegistrationDock: Dock },
     "../event-participants-dialog": { EventParticipantsDialog: Participants },
+    "./quick-round-results": { QuickRoundResults: Component },
     "@/components/spandan-branding": { FestTopNav: Component },
     "../events.css": {},
     "@/lib/event-categories": categories, "@/lib/event-operations": operations,

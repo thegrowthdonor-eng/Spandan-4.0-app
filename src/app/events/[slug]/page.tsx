@@ -18,6 +18,7 @@ import { finalValueLabel, type OperatingMethod } from "@/lib/event-operations";
 import { themeRosterPolicy } from "@/lib/theme-roster";
 import { registrationStatus, registrationTime } from "@/lib/registration-status";
 import { manualSessionLabels, type ManualSession } from "@/lib/manual-event-sessions";
+import { QuickRoundResults } from "./quick-round-results";
 import { scheduleStatus } from "@/lib/schedule";
 
 export const dynamic = "force-dynamic";
@@ -651,6 +652,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
         </section>
       )}
 
+      {event.operating_method !== "live_matches" && <QuickRoundResults eventId={event.id} />}
       {event.registration_enabled&&<section className="event-rules">
         <p className="eyebrow">Official rules</p>
         <h2>Know before you enter.</h2>

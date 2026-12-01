@@ -306,6 +306,7 @@ test("FixturesPage reuses management summary, parallelises competition_workspace
       },
     },
     "./fixtures-client": { FixturesClient: () => null },
+    "./quick-rounds": { QuickRounds: () => null },
     "@/components/admin/event-picker": {
       AdminEventPicker: (props: Record<string, unknown>) => { pickerProps = props; return null; },
     },

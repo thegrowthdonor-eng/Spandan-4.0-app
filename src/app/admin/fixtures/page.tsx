@@ -12,6 +12,8 @@ import type { CompetitionWorkspace } from "@/lib/competition";
 import type { TeamWorkspaceData } from "@/lib/team-contracts";
 import type { ManualRosterData } from "./manual-roster";
 import type { ManualSession } from "@/lib/manual-event-sessions";
+import type { RoundWorkspace } from "@/lib/manual-rounds";
+import { QuickRounds } from "./quick-rounds";
 import "./fixtures.css";
 
 export const dynamic = "force-dynamic";
@@ -94,13 +96,17 @@ export default async function FixturesPage({
     client.rpc("competition_workspace", { p_event_id: selected.id }),
   ]);
   const supportsSessions = eventDetails?.operating_method === "results_only" || eventDetails?.operating_method === "programme";
-  const [manual, sessions, manualTeams] = await Promise.all([
+  const [manual, sessions, manualTeams, quickRounds] = await Promise.all([
     eventDetails?.registration_source === "whatsapp"
       ? client.rpc("manual_event_roster", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
     supportsSessions
       ? client.rpc("manual_event_sessions", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
     client.from("manual_fixture_teams").select("name,batch_label").eq("event_id", selected.id).order("batch_label"),
+    eventDetails?.operating_method === "live_matches"
+      ? Promise.resolve({ data: null, error: null })
+      : client.rpc("get_manual_round_workspace", { p_event_id: selected.id }),
   ]);
+  const quick = quickRounds.data as RoundWorkspace | null;
   const teams = teamData as TeamWorkspaceData | null;
   const participants = ((participantData ?? []) as FixtureEntrant[]).map(participant => {
     const group = teams?.groups.find(group => group.id === participant.target_id);
@@ -128,6 +134,8 @@ export default async function FixturesPage({
       </section>
 
       <AdminEventPicker events={events} selectedId={selected.id} basePath="/admin/fixtures" />
+      {quick?.kind && <div className="fx-workspace"><QuickRounds key={selected.id} kind={quick.kind} initial={quick.rounds}
+        event={{ ...selected, venue: defaultVenue, starts_at: eventDetails?.starts_at }} /></div>}
 
       {workspaceError && <p role="alert">Competition settings unavailable. Existing match operations remain accessible.</p>}
       {

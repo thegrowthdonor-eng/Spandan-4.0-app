@@ -73,7 +73,7 @@ export function ManualMatchForm({ event, participantType, suggestions }: {
         <div className="fx-two"><label>Round<input name="stage" defaultValue="Round 1" maxLength={100} required /></label>
           <label>Venue<input name="venue" defaultValue={event.venue ?? ""} maxLength={160} /></label></div>
       </details>
-      <label><input type="checkbox" checked={scheduled} disabled={pending || !!fixtureId} onChange={e => setScheduled(e.target.checked)} /> Schedule for later</label>
+      <label className="fx-check"><input type="checkbox" checked={scheduled} disabled={pending || !!fixtureId} onChange={e => setScheduled(e.target.checked)} /> Schedule for later</label>
       {scheduled && <div className="fx-two"><label>Start time (IST)<input name="starts" type="datetime-local" defaultValue={toISTInput(event.starts_at ?? null)} required /></label>
         <label>Reporting time (IST)<input name="reporting" type="datetime-local" /></label></div>}
       {fixtureId ? <a className="fx-primary" href={`/scorer?fixture=${fixtureId}`}>Continue scoring</a> : <button className="fx-primary" disabled={pending}>{pending ? "Saving…" : scheduled ? "Schedule match" : "Create & Start Score"}</button>}
