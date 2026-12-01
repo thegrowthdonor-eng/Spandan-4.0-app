@@ -42,7 +42,7 @@ export function LiveGroundClient() {
     setRefreshing(true);
     try {
       const requestedAt = Date.now();
-      const response = await fetch("/api/public/live",{credentials:"omit"});
+      const response = await fetch("/api/public/live",{credentials:"omit", cache:"no-cache"});
       if (!response.ok) throw new Error();
       const next = await response.json() as LiveGroundPayload;
       setData(next);
@@ -82,20 +82,26 @@ export function LiveGroundClient() {
   }, [serverOffset]);
 
   if (!data) return <div className={styles.state} role="status">{error || "Loading Live Ground…"}</div>;
+  const finals = data.recent.filter(item => item.kind === "fixture");
+  const otherFinished = data.recent.filter(item => item.kind !== "fixture");
   return <>
-    <div className={styles.toolbar}><span>{data.live.length} live now · Updates every 60 sec</span><button onClick={() => void load()} disabled={refreshing}>{refreshing ? "Refreshing…" : "Refresh"}</button></div>
+    <div className={styles.toolbar}><span>{data.live.length} live now · Updates every 60 sec</span>{finals.length > 0 && <a href="#final-scores">Final scores</a>}<button onClick={() => void load()} disabled={refreshing}>{refreshing ? "Refreshing…" : "Refresh"}</button></div>
     {error && <p className={styles.offline} role="status">{error}</p>}
     <section className={styles.section}>
       <div className={styles.heading}><p>Live now</p><h1>The ground, as it happens.</h1></div>
       {data.live.length ? <div className={styles.liveGrid}>{data.live.map(item => <LiveCard key={`${item.kind}-${item.id}`} item={item} now={now} />)}</div> : <div className={styles.state}><h2>Ground is on standby.</h2><p>No coordinator has marked an event live. Scheduled items are listed below.</p></div>}
     </section>
+    {finals.length > 0 && <section className={styles.section} id="final-scores" aria-labelledby="final-scores-title">
+      <div className={styles.heading}><h2 id="final-scores-title">Final scores</h2></div>
+      <div className={styles.compactGrid}>{finals.map(item => <LiveCard key={item.id} item={item} now={now} />)}</div>
+    </section>}
     <section className={styles.section}>
       <div className={styles.heading}><p>Up next</p><h2>Festival call sheet</h2></div>
       <div className={styles.compactGrid}>{data.upcoming.map(item => <LiveCard key={`${item.kind}-${item.id}`} item={item} now={now} />)}</div>
     </section>
-    {!!data.recent.length && <section className={styles.section}>
-      <div className={styles.heading}><p>Recently finished</p><h2>Final whistles &amp; encores</h2></div>
-      <div className={styles.compactGrid}>{data.recent.map(item => <LiveCard key={`${item.kind}-${item.id}`} item={item} now={now} />)}</div>
+    {otherFinished.length > 0 && <section className={styles.section}>
+      <div className={styles.heading}><h2>Recently finished</h2></div>
+      <div className={styles.compactGrid}>{otherFinished.map(item => <LiveCard key={`${item.kind}-${item.id}`} item={item} now={now} />)}</div>
     </section>}
   </>;
 }

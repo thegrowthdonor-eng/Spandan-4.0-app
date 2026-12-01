@@ -4,7 +4,7 @@ import { hasPublicSupabaseConfiguration } from "@/server/env";
 import { coalesceCached, PUBLIC_CACHE_TAGS } from "@/server/public-cache";
 import { programmeCacheTag } from "@/server/supabase/programme-fetch";
 import { createPublicClient } from "@/server/supabase/public";
-import type { LiveGroundItem, LiveGroundPayload } from "@/lib/live-ground";
+import { recentLiveGroundItems, type LiveGroundItem, type LiveGroundPayload } from "@/lib/live-ground";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,8 +27,8 @@ async function loadLiveGround(): Promise<{ payload: LiveGroundPayload; etag: str
   const now = new Date(); const cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000); const live: LiveGroundItem[] = []; const upcoming: LiveGroundItem[] = []; const recent: LiveGroundItem[] = [];
   for (const row of (fixtureResult.data ?? []) as unknown as FixtureRow[]) { const snapshot = row.actual_started_at ? latestScore(row) : null; const item = fixtureItem(row, snapshot); if (row.actual_started_at && ["live", "paused"].includes(item.status)) live.push(item); else if ((snapshot?.status === "final" || row.state === "completed") && (!snapshot?.updated_at || new Date(snapshot.updated_at) >= cutoff)) recent.push(item); else if (row.starts_at && new Date(row.starts_at) > now) upcoming.push(item); }
   for (const row of (programmeResult.data ?? []) as unknown as ProgrammeRow[]) { const raw = Array.isArray(row.programme_live_states) ? row.programme_live_states[0] : row.programme_live_states; const state = raw ?? { status: "scheduled", update_note: null, actual_started_at: null, actual_ended_at: null, updated_at: null }; const item: LiveGroundItem = { id: row.id, kind: "programme", title: row.title, subtitle: null, category: row.category, venue: row.venue, startsAt: row.starts_at, endsAt: row.ends_at, status: state.status as LiveGroundItem["status"], updatedAt: state.updated_at, updateNote: state.update_note }; if (["live", "paused"].includes(state.status)) live.push(item); else if (["completed", "cancelled"].includes(state.status) && state.updated_at && new Date(state.updated_at) >= cutoff) recent.push(item); else if (state.status === "scheduled") upcoming.push(item); }
-  upcoming.sort((a, b) => (a.startsAt ? new Date(a.startsAt).getTime() : Number.MAX_SAFE_INTEGER) - (b.startsAt ? new Date(b.startsAt).getTime() : Number.MAX_SAFE_INTEGER)); recent.sort((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime());
-  const payload: LiveGroundPayload = { ok: true, serverTime: now.toISOString(), live: live.slice(0, 8), upcoming: upcoming.slice(0, 8), recent: recent.slice(0, 6) };
+  upcoming.sort((a, b) => (a.startsAt ? new Date(a.startsAt).getTime() : Number.MAX_SAFE_INTEGER) - (b.startsAt ? new Date(b.startsAt).getTime() : Number.MAX_SAFE_INTEGER));
+  const payload: LiveGroundPayload = { ok: true, serverTime: now.toISOString(), live: live.slice(0, 8), upcoming: upcoming.slice(0, 8), recent: recentLiveGroundItems(recent) };
   const etag = `"${createHash("sha1").update(JSON.stringify(payload)).digest("base64url")}"`;
   return { payload, etag };
 }

@@ -26,7 +26,12 @@ export type LiveGroundPayload = { ok: true; serverTime: string; live: LiveGround
 
 function scoreLine(item: LiveGroundItem) {
   const score = item.scorePayload;
-  if (!score) return item.updateNote ?? "Update pending";
+  if (!score) {
+    if (item.updateNote) return item.updateNote;
+    if (item.status === "scheduled") return "Match scheduled";
+    if (item.status === "final" || item.status === "completed") return "Final score awaiting publication";
+    return "Score pending";
+  }
   if (item.scoreTemplate === "cricket") return `${score.teamA_runs ?? 0}/${score.teamA_wickets ?? 0} (${score.teamA_overs ?? "0.0"}) · ${score.teamB_runs ?? 0}/${score.teamB_wickets ?? 0} (${score.teamB_overs ?? "0.0"})`;
   if (item.scoreTemplate === "football") return `${score.teamA_goals ?? 0} – ${score.teamB_goals ?? 0}`;
   if (item.scoreTemplate === "generic" && typeof score.winner === "string" && score.winner) return score.winner === "Draw" ? "Draw" : `Winner: ${score.winner}`;
@@ -36,6 +41,12 @@ function scoreLine(item: LiveGroundItem) {
     return [score.set1, score.set2, score.set3].filter(Boolean).join(" · ");
   }
   return typeof score.summary === "string" && score.summary ? score.summary : item.updateNote ?? "Update pending";
+}
+
+export function recentLiveGroundItems(items: LiveGroundItem[], limit = 6) {
+  const hasScore = (item: LiveGroundItem) => item.kind === "fixture" && Boolean(item.scorePayload);
+  return [...items].sort((a, b) => Number(hasScore(b)) - Number(hasScore(a))
+    || new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime()).slice(0, limit);
 }
 
 export function formatLiveScore(item: LiveGroundItem) {
