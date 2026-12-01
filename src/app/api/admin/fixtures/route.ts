@@ -146,6 +146,20 @@ export async function POST(request: Request) {
     return NextResponse.json({error:"Reload the app and use Start & Score. A scoring device must be prepared atomically with match start."},{status:400,headers});
   }
 
+  if (command.action === "manual_create") {
+    const { data, error } = await client.rpc("create_manual_match", {
+      p_event_id: command.eventId, p_request_id: command.requestId, p_stage: command.stage,
+      p_a: command.participantALabel, p_b: command.participantBLabel, p_venue: command.venue || null,
+      p_reporting_at: command.reportingAt, p_starts_at: command.startsAt, p_device_id: command.deviceId,
+    });
+    if (error) {
+      if (["42501", "28000"].includes(error.code)) return denied;
+      if (["22023", "40001", "PT409"].includes(error.code)) return NextResponse.json({ error: error.message }, { status: error.code === "22023" ? 400 : 409, headers });
+      return NextResponse.json({ error: "Unable to save the manual match. Retry from this form." }, { status: 503, headers });
+    }
+    return NextResponse.json({ ok: true, ...data }, { status: 201, headers });
+  }
+
   if (command.action === "create") {
     const { data, error } = await client.rpc(command.participantA ? "create_roster_fixture" : "create_fixture", {
       p_event_id: command.eventId,

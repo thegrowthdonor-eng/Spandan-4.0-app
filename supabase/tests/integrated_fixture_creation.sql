@@ -13,6 +13,22 @@ update public.events set operating_method='live_matches',score_template='footbal
 update public.events set operating_method='fixtures_only' where id=pg_temp.pid('solo');
 
 do $$
+declare event_id uuid := gen_random_uuid(); request_id uuid := gen_random_uuid(); device_id uuid := gen_random_uuid(); started jsonb;
+begin
+  insert into public.events(id,edition_id,title,slug,category,format,state,operating_method,score_template,batch_restricted)
+  values(event_id,pg_temp.pid('edition'),'Manual Football','manual-football','sport','sport','open','live_matches','football',true);
+  perform pg_temp.pclaim('outsider');
+  perform pg_temp.denied(format('select public.create_manual_match(%L,%L,%L,%L,%L,null,null,null,%L)',event_id,request_id,'Group A','First FC','Second FC',device_id),'42501');
+  perform pg_temp.pclaim('admin');
+  perform pg_temp.denied(format('select public.create_manual_match(%L,%L,%L,%L,%L,null,null,null,%L)',event_id,request_id,'Group A','First FC','first fc',device_id),'22023');
+  started:=public.create_manual_match(event_id,request_id,'Group A','First FC','Second FC',null,null,null,device_id);
+  perform pg_temp.check_true(started->'fixture'->>'scoreTemplate'='football','Quick start did not prepare the football scorer');
+  perform pg_temp.check_true((public.create_manual_match(event_id,request_id,'Group A','First FC','Second FC',null,null,null,device_id)->>'id')=started->>'id','Retry created another match');
+  perform pg_temp.check_true((select count(*)=1 from public.score_snapshots where fixture_id=(started->>'id')::uuid),'Retry reset a score');
+  perform pg_temp.check_true((select count(*)=0 from public.list_result_participants(event_id)),'Manual opponent appeared in official awards');
+end $$;
+
+do $$
 declare app public.applications; g jsonb; first_team uuid; second_team uuid; draft_team jsonb; f public.fixtures; solo_fixture public.fixtures;
   captain_app uuid; member_app uuid; reserve_app uuid; before_count bigint; checkpoint public.score_snapshots; pub public.result_publications; count_sent integer;
 begin

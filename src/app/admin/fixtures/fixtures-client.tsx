@@ -9,6 +9,7 @@ import { MatchScoreAction } from "@/components/admin/match-score-action";
 import { eventMethod, type OperatingMethod, type ValueUnit } from "@/lib/event-operations";
 import { ManualRoster, type ManualRosterData } from "./manual-roster";
 import { ManualSessions } from "./manual-sessions";
+import { ManualMatchForm } from "./manual-match-form";
 import type { ManualSession } from "@/lib/manual-event-sessions";
 
 export type FixtureItem = {
@@ -33,8 +34,8 @@ function fixtureStatus(f: FixtureItem, scoring: boolean) {
   return f.actual_started_at ? "live" : "scheduled";
 }
 
-export function FixturesClient({ event, fixtures, participants: originalParticipants = [], manualRoster, manualSessions, sessionError, rosterError = false, isMainAdmin }: {
-  event: EventMeta; fixtures: FixtureItem[]; participants?: FixtureEntrant[]; manualRoster?: ManualRosterData | null; manualSessions?: ManualSession[] | null; sessionError?: boolean; rosterError?: boolean; isMainAdmin: boolean;
+export function FixturesClient({ event, fixtures, participants: originalParticipants = [], manualRoster, manualSessions, manualTeams = [], sessionError, rosterError = false, isMainAdmin }: {
+  event: EventMeta; fixtures: FixtureItem[]; participants?: FixtureEntrant[]; manualRoster?: ManualRosterData | null; manualSessions?: ManualSession[] | null; manualTeams?: {name:string;batch_label:string}[]; sessionError?: boolean; rosterError?: boolean; isMainAdmin: boolean;
 }) {
   const method = eventMethod(event);
   const scoring = method === "live_matches";
@@ -52,6 +53,7 @@ export function FixturesClient({ event, fixtures, participants: originalParticip
     setMatchList(fixtures);
   }
   const [creating, setCreating] = useState(false);
+  const [quick, setQuick] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [operation, setOperation] = useState<Operation>(null);
   const [busy, setBusy] = useState(false);
@@ -99,6 +101,7 @@ export function FixturesClient({ event, fixtures, participants: originalParticip
   }
 
   function openCreate() {
+    setQuick(false);
     setVenue(event.venue ?? ""); setStarts(toISTInput(event.starts_at ?? null));
     setReporting(toISTInput(event.starts_at ? new Date(Date.parse(event.starts_at) - 900_000).toISOString() : null));
     setCreating(!creating); setSaveDraft(false); setNotice(null);
@@ -175,7 +178,8 @@ export function FixturesClient({ event, fixtures, participants: originalParticip
   </div>;
 
   return <div className="fx-workspace">
-    <section className="fx-command"><div><span className="fx-eyebrow">Match centre</span><h2>{event.title}</h2><p>{participants.length} {participantType}s <span>·</span> {matchList.length} matches</p></div><div className="fx-actions">{!whatsapp && <Link href={participantHref}>{grouped ? "Manage teams & pairs" : "Player roster"} ↗</Link>}<button className="fx-primary" type="button" onClick={openCreate}>{creating ? "Close creator" : "+ Schedule match"}</button></div></section>
+    <section className="fx-command"><div><span className="fx-eyebrow">Match centre</span><h2>{event.title}</h2><p>{participants.length} {participantType}s <span>·</span> {matchList.length} matches</p></div><div className="fx-actions">{!whatsapp && <Link href={participantHref}>{grouped ? "Manage teams & pairs" : "Player roster"} ↗</Link>}{scoring && <button className="fx-primary" type="button" onClick={() => {setQuick(!quick);setCreating(false);}}>{quick ? "Close quick fixture" : "+ Quick fixture"}</button>}<button className={scoring ? "fx-secondary" : "fx-primary"} type="button" onClick={openCreate}>{creating ? "Close roster form" : whatsapp ? "Use saved roster" : "Use official roster"}</button></div></section>
+    {quick && <ManualMatchForm event={event} participantType={event.score_template === "basketball" ? "team" : participantType} suggestions={[...manualTeams.map(t=>t.name+" · Batch "+t.batch_label), ...participants.map(p=>p.label), ...matches.flatMap(f=>[f.participant_a_label,f.participant_b_label])]} />}
     {rosterPanel}
     {!whatsapp && !grouped && <p className="fx-guidance">Choose two approved players and publish their pairing and match time.</p>}
     {!whatsapp && <section className="fx-guidance" aria-label="Prepare event roster"><p>{event.format === "pair" ? "Both students register individually and accept their pair before coordinator publication." : grouped ? "Review registrations, appoint a captain or leader, then publish their proposed roster before scheduling." : "Review registrations and confirm the final participant roster before scheduling."}</p><div className="fx-actions"><Link href={`/admin/review?event=${event.id}`}>1 · Review registrations</Link><Link href={participantHref}>{grouped ? event.format === "pair" ? "2 · Review pairs" : "2 · Appoint captain / leader" : "2 · Final player roster"}</Link>{grouped && <Link href={participantHref}>3 · Publish roster</Link>}</div></section>}

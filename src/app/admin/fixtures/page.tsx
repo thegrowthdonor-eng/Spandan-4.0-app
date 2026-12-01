@@ -94,11 +94,12 @@ export default async function FixturesPage({
     client.rpc("competition_workspace", { p_event_id: selected.id }),
   ]);
   const supportsSessions = eventDetails?.operating_method === "results_only" || eventDetails?.operating_method === "programme";
-  const [manual, sessions] = await Promise.all([
+  const [manual, sessions, manualTeams] = await Promise.all([
     eventDetails?.registration_source === "whatsapp"
       ? client.rpc("manual_event_roster", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
     supportsSessions
       ? client.rpc("manual_event_sessions", { p_event_id: selected.id }) : Promise.resolve({ data: null, error: null }),
+    client.from("manual_fixture_teams").select("name,batch_label").eq("event_id", selected.id).order("batch_label"),
   ]);
   const teams = teamData as TeamWorkspaceData | null;
   const participants = ((participantData ?? []) as FixtureEntrant[]).map(participant => {
@@ -147,6 +148,7 @@ export default async function FixturesPage({
           fixtures={fixtures}
           participants={participants}
           manualRoster={manual.data as ManualRosterData | null}
+          manualTeams={manualTeams.data ?? []}
           manualSessions={sessions.data as ManualSession[] | null}
           sessionError={Boolean(sessions.error)}
           rosterError={!!(participantError || detailsError || manual.error || !eventDetails || (eventDetails.registration_source !== "whatsapp" && (teamError || (selected.format !== "solo" && !teams))))}

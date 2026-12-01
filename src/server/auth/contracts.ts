@@ -130,6 +130,15 @@ export const fixtureCommandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("start"), fixtureId: z.string().uuid() }),
   z.object({ ...fixtureFields, action: z.literal("create"), eventId: z.string().uuid() }).superRefine(validateFixture),
   z.object({
+    action: z.literal("manual_create"), eventId: z.string().uuid(), requestId: z.string().uuid(),
+    stage: fixtureFields.stage, participantALabel: fixtureFields.participantALabel.unwrap(), participantBLabel: fixtureFields.participantBLabel.unwrap(),
+    venue: fixtureFields.venue, startsAt: fixtureFields.startsAt, reportingAt: fixtureFields.reportingAt,
+    deviceId: z.string().uuid().nullable(),
+  }).strict().superRefine((value, context) => {
+    validateFixture(value, context);
+    if (!value.deviceId && !value.startsAt) context.addIssue({ code: "custom", message: "Choose an IST match time." });
+  }),
+  z.object({
     action: z.literal("reschedule"),
     fixtureId: z.string().uuid(),
     reportingAt: z.string().datetime().nullable(),

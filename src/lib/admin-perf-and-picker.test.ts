@@ -291,6 +291,7 @@ test("FixturesPage reuses management summary, parallelises competition_workspace
           select: () => ({
             eq: () => ({
               single: async () => ({ data: { venue: "Main Ground", starts_at: null, ends_at: null, score_template: "generic", operating_method: "live_matches" }, error: null }),
+              order: async () => ({ data: [], error: null }),
             }),
           }),
         }),
