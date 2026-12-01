@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { syncScoreSchema } from "@/server/competition/offline-score";
 import { type ScoreTemplate, validateScore } from "@/server/competition/scores";
 import { hasPublicSupabaseConfiguration } from "@/server/env";
+import { invalidatePublicTags, PUBLIC_CACHE_TAGS } from "@/server/public-cache";
 import { createRequestClient } from "@/server/supabase/server";
 
 export const runtime = "nodejs";
@@ -39,6 +40,9 @@ export async function POST(request: Request) {
     if (["42501", "28000"].includes(error.code)) return NextResponse.json({ error: "This device no longer owns the scoring lease. Your local score was kept.", leaseRevoked: true }, { status: 403, headers: noStore });
     if (error.code === "22023") return NextResponse.json({ error: "A queued score is invalid and was not published." }, { status: 400, headers: noStore });
     return NextResponse.json({ error: "Sync failed. Scores remain saved on this device." }, { status: 503, headers: noStore });
+  }
+  if (parsed.data.checkpoints.some(checkpoint => checkpoint.status === "final")) {
+    invalidatePublicTags(PUBLIC_CACHE_TAGS.live);
   }
   return NextResponse.json({ ok: true, ...data }, { headers: noStore });
 }

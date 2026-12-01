@@ -18,7 +18,7 @@ function LiveCard({ item, now }: { item: LiveGroundItem; now: number }) {
     <h2>{item.title}</h2>
     {item.subtitle && <p className={styles.subtitle}>{item.subtitle}</p>}
     {item.kind === "fixture" && <strong className={styles.score}>{formatLiveScore(item)}</strong>}
-    {item.scorePayload && (item.scoreTemplate === "football" || item.scoreTemplate === "basketball") && <p className={styles.clock}><span>{item.scoreTemplate === "basketball" ? "Game clock" : "Match clock"}{item.scorePayload.clock_running !== true ? " · Paused" : ""}</span><strong>{formatMatchClock(matchClockSeconds(item.scorePayload, item.scoreTemplate === "basketball", now))}</strong></p>}
+    {item.scorePayload && (item.scoreTemplate === "football" || item.scoreTemplate === "basketball") && <p className={styles.clock}><span>{item.status === "final" || item.status === "completed" ? "Full time" : `${item.scoreTemplate === "basketball" ? "Game clock" : "Match clock"}${item.scorePayload.clock_running !== true ? " · Paused" : ""}`}</span><strong>{formatMatchClock(matchClockSeconds(item.status === "live" ? item.scorePayload : { ...item.scorePayload, clock_running: false }, item.scoreTemplate === "basketball", now))}</strong></p>}
     {item.updateNote && <p>{item.updateNote}</p>}
     <dl>
       <div><dt>Venue</dt><dd>{item.venue ?? "To be confirmed"}</dd></div>

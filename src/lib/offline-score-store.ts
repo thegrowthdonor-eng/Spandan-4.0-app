@@ -102,6 +102,23 @@ export function putOfflineFixture(record: OfflineFixtureRecord) {
   return transact<IDBValidKey>("readwrite", (store) => store.put(record));
 }
 
+export async function updateOfflineFixture(id: string, update: (record: OfflineFixtureRecord) => OfflineFixtureRecord) {
+  const db = await database();
+  return new Promise<OfflineFixtureRecord | undefined>((resolve, reject) => {
+    const transaction = db.transaction(STORE, "readwrite");
+    const store = transaction.objectStore(STORE);
+    const read = store.get(id);
+    let next: OfflineFixtureRecord | undefined;
+    read.onsuccess = () => {
+      if (!read.result) return;
+      next = update(read.result);
+      store.put(next);
+    };
+    transaction.oncomplete = () => { db.close(); resolve(next); };
+    transaction.onabort = () => { db.close(); reject(transaction.error ?? new Error("Offline score could not be saved.")); };
+  });
+}
+
 export function removeOfflineFixture(id: string) {
   return transact<undefined>("readwrite", (store) => store.delete(id));
 }

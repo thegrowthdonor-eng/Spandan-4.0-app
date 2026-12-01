@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  getOfflineFixture, listOfflineFixtures, putOfflineFixture, removeOfflineFixture,
+  getOfflineFixture, listOfflineFixtures, putOfflineFixture, removeOfflineFixture, updateOfflineFixture,
   savePreparedFixture, scorerDeviceId as deviceId, type OfflineFixtureRecord, type PreparedFixture, type ScoreStatus,
 } from "@/lib/offline-score-store";
 import styles from "./scorer.module.css";
@@ -36,10 +36,14 @@ export function OfflineScorer() {
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
   const [persistent, setPersistent] = useState<boolean | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [correctionFixture, setCorrectionFixture] = useState<string | null>(null);
   const [reconciliation, setReconciliation] = useState("");
   const [cricHeroesUrl, setCricHeroesUrl] = useState("");
   const [, setClockTick] = useState(0);
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncingRef = useRef(false);
+  const fixtureId = record?.id;
 
   const refreshPrepared = useCallback(async () => {
     const items = await listOfflineFixtures();
@@ -86,59 +90,81 @@ export function OfflineScorer() {
   }, [prepare, refreshPrepared, requestedFixture]);
 
   const sync = useCallback(async () => {
-    const current = record ? await getOfflineFixture(record.id) : null;
-    if (!current?.pending || !navigator.onLine || syncing) return;
+    if (!fixtureId || !navigator.onLine || syncingRef.current) return;
+    syncingRef.current = true;
     setSyncing(true);
     try {
-      const response = await fetch("/api/admin/fixtures/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        fixtureId: current.id, deviceId: current.fixture.deviceId, baseVersion: current.fixture.serverVersion, checkpoints: [current.pending],
-      }), cache: "no-store" });
-      const body = await response.json() as { version?: number; error?: string; conflict?: boolean; leaseRevoked?: boolean };
-      if (!response.ok || typeof body.version !== "number") {
-        current.syncError = body.error ?? "Sync failed; the local score is safe.";
-        if (body.leaseRevoked || body.conflict) setReconciliation(current.syncError);
-        await putOfflineFixture(current); setRecord({ ...current }); setMessage(current.syncError); return;
+      let current = await getOfflineFixture(fixtureId);
+      while (current?.pending && navigator.onLine) {
+        const pending = current.pending;
+        const response = await fetch("/api/admin/fixtures/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          fixtureId, deviceId: current.fixture.deviceId, baseVersion: current.fixture.serverVersion, checkpoints: [pending],
+        }), cache: "no-store" });
+        const body = await response.json() as { version?: number; error?: string; conflict?: boolean; leaseRevoked?: boolean };
+        if (!response.ok || typeof body.version !== "number") {
+          const failure = body.error ?? "Sync failed; the local score is safe.";
+          if (body.leaseRevoked || body.conflict) setReconciliation(failure);
+          const latest = await updateOfflineFixture(fixtureId, saved => ({ ...saved, syncError: failure }));
+          if (latest) setRecord(previous => previous?.id === fixtureId && previous.localRevision <= latest.localRevision ? latest : previous);
+          setMessage(failure);
+          return;
+        }
+        const version = body.version;
+        const latest = await updateOfflineFixture(fixtureId, saved => ({
+          ...saved, fixture: { ...saved.fixture, serverVersion: version },
+          pending: saved.pending?.clientMutationId === pending.clientMutationId ? null : saved.pending,
+          lastSyncedAt: new Date().toISOString(), syncError: null,
+        }));
+        if (!latest) return;
+        setRecord(previous => previous?.id === fixtureId && previous.localRevision <= latest.localRevision ? latest : previous);
+        if (!latest.pending) {
+          setMessage(latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket
+            ? "Synced privately. Reconcile with CricHeroes before publishing."
+            : latest.status === "final" ? "Match finished. Final score synced to Live Ground." : "Synced to Live Ground.");
+        }
+        current = latest;
       }
-      const latest = await getOfflineFixture(current.id) ?? current;
-      latest.fixture.serverVersion = body.version;
-      if (latest.pending?.clientMutationId === current.pending.clientMutationId) latest.pending = null;
-      latest.lastSyncedAt = new Date().toISOString();
-      latest.syncError = null;
-      await putOfflineFixture(latest); setRecord({ ...latest });
-      setMessage(latest.pending ? "Earlier checkpoint synced; newer device changes remain queued." : (latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket) ? "Synced privately. Reconcile with CricHeroes before publishing." : "Synced to Live Ground.");
     } catch {
       setMessage("Network unavailable. Score remains saved on this device.");
-    } finally { setSyncing(false); }
-  }, [record, syncing]);
+    } finally { syncingRef.current = false; setSyncing(false); }
+  }, [fixtureId]);
 
   useEffect(() => {
+    const initialSync = setTimeout(() => void sync(), 0);
     const connectivity = () => { setOnline(navigator.onLine); if (navigator.onLine) void sync(); };
     const visible = () => { if (document.visibilityState === "visible" && navigator.onLine) void sync(); };
     const workerMessage = (event: MessageEvent) => { if (event.data?.type === "SPANDAN_SYNC_SCORES") void sync(); };
     window.addEventListener("online", connectivity); window.addEventListener("offline", connectivity); document.addEventListener("visibilitychange", visible); navigator.serviceWorker?.addEventListener("message", workerMessage);
-    return () => { window.removeEventListener("online", connectivity); window.removeEventListener("offline", connectivity); document.removeEventListener("visibilitychange", visible); navigator.serviceWorker?.removeEventListener("message", workerMessage); };
+    return () => { clearTimeout(initialSync); window.removeEventListener("online", connectivity); window.removeEventListener("offline", connectivity); document.removeEventListener("visibilitychange", visible); navigator.serviceWorker?.removeEventListener("message", workerMessage); };
   }, [sync]);
 
   useEffect(() => {
-    if (!record?.payload.clock_running) return;
+    if (!record?.payload.clock_running || record.status !== "live") return;
     const timer = setInterval(() => setClockTick(value => value + 1), 1000);
     return () => clearInterval(timer);
-  }, [record?.payload.clock_running]);
+  }, [record?.payload.clock_running, record?.status]);
 
   const commit = useCallback(async (payload: Record<string, unknown>, status = record?.status ?? "live", immediate = false) => {
     if (!record) return;
     if (!record.fixture.actualStartedAt) { setMessage("Start this match from Fixtures before scoring."); return; }
-    if (payload.clock_running === true && status !== "live") payload = { ...payload, clock_seconds: matchClockSeconds(payload, record.fixture.scoreTemplate === "basketball"), clock_running: false, clock_started_at: null };
-    const latest = await getOfflineFixture(record.id) ?? record;
-    const nextRevision = latest.localRevision + 1;
-    const next: OfflineFixtureRecord = {
-      ...latest, payload, status, localRevision: nextRevision,
-      history: [{ payload: latest.payload, status: latest.status }, ...latest.history].slice(0, 30),
-      pending: { clientMutationId: crypto.randomUUID(), localRevision: nextRevision, scorePayload: payload, status,
-        provisional: (latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket), recordedAt: new Date().toISOString() },
-      syncError: null,
-    };
-    await putOfflineFixture(next); setRecord(next); setMessage(navigator.onLine ? "Saved on this device; sync queued." : "Saved on this device. Waiting for internet.");
+    const next = await updateOfflineFixture(record.id, latest => {
+      if (latest.status === "cancelled" || (latest.status === "final" && status !== "final")) return latest;
+      const score = status === "final" && latest.status !== "final" ? latest.payload : payload;
+      const checkpoint = score.clock_running === true && status !== "live"
+        ? { ...score, clock_seconds: matchClockSeconds(score, latest.fixture.scoreTemplate === "basketball"), clock_running: false, clock_started_at: null }
+        : score;
+      const nextRevision = latest.localRevision + 1;
+      return {
+        ...latest, payload: checkpoint, status, localRevision: nextRevision,
+        history: [{ payload: latest.payload, status: latest.status }, ...latest.history].slice(0, 30),
+        pending: { clientMutationId: crypto.randomUUID(), localRevision: nextRevision, scorePayload: checkpoint, status,
+          provisional: latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket, recordedAt: new Date().toISOString() },
+        syncError: null,
+      };
+    });
+    if (!next) { setMessage("This local match is unavailable. Reopen it from Fixtures and retry."); return; }
+    setRecord(next);
+    setMessage(next.status === "final" ? "Match finished on this device. Final score will sync when connected." : navigator.onLine ? "Saved on this device; sync queued." : "Saved on this device. Waiting for internet.");
     if ("serviceWorker" in navigator) {
       void navigator.serviceWorker.ready.then(registration => {
         const withSync = registration as ServiceWorkerRegistration & { sync?: { register(tag: string): Promise<void> } };
@@ -150,15 +176,27 @@ export function OfflineScorer() {
   }, [record, sync]);
 
   async function undo() {
-    if (!record?.history.length) return;
-    const [previous, ...rest] = record.history;
-    const nextRevision = record.localRevision + 1;
-    const next: OfflineFixtureRecord = { ...record, payload: previous.payload, status: previous.status, history: rest, localRevision: nextRevision,
-      pending: { clientMutationId: crypto.randomUUID(), localRevision: nextRevision, scorePayload: previous.payload, status: previous.status,
-        provisional: record.fixture.scoreTemplate === "cricket" && !record.fixture.internalCricket, recordedAt: new Date().toISOString() }, syncError: null };
-    await putOfflineFixture(next); setRecord(next); setMessage("Previous local score restored; sync queued.");
+    if (!record) return;
+    const next = await updateOfflineFixture(record.id, latest => {
+      if (!latest.history.length || latest.status === "final" || latest.status === "cancelled") return latest;
+      const [previous, ...rest] = latest.history;
+      const nextRevision = latest.localRevision + 1;
+      return { ...latest, payload: previous.payload, status: previous.status, history: rest, localRevision: nextRevision,
+        pending: { clientMutationId: crypto.randomUUID(), localRevision: nextRevision, scorePayload: previous.payload, status: previous.status,
+          provisional: latest.fixture.scoreTemplate === "cricket" && !latest.fixture.internalCricket, recordedAt: new Date().toISOString() }, syncError: null };
+    });
+    if (!next || next.status === "final" || next.status === "cancelled") return;
+    setRecord(next); setMessage("Previous local score restored; sync queued.");
     if (syncTimer.current) clearTimeout(syncTimer.current);
     syncTimer.current = setTimeout(() => void sync(), 0);
+  }
+
+  async function endMatch() {
+    if (!record || ending || !window.confirm("End this match and save the final score?")) return;
+    setEnding(true);
+    try { await commit(record.payload, "final", true); }
+    catch { setMessage("The final score could not be saved on this device. Try End Match again."); }
+    finally { setEnding(false); }
   }
 
   function exportRecovery() {
@@ -205,6 +243,10 @@ export function OfflineScorer() {
   if (reconciliation) return <section className={styles.empty}><h1>Scorer transfer detected</h1><p>{reconciliation}</p><p>This device will not overwrite the replacement scorer. Download its recovery copy for an administrator to reconcile.</p><button type="button" onClick={exportRecovery}>Download recovery copy</button></section>;
 
   const f = record.fixture; const p = record.payload;
+  const finished = record.status === "final";
+  const cancelled = record.status === "cancelled";
+  const correcting = correctionFixture === record.id;
+  const locked = ending || cancelled || (finished && !correcting);
   if(eventMethod({title:f.eventTitle,operating_method:f.operatingMethod})!=="live_matches")return <section className={styles.empty}><h1>Live scoring unavailable</h1><p>This event uses its fixtures or official results workspace. Older local checkpoints are retained for recovery.</p><a href={`/admin/fixtures?event=${f.eventId}`}>Open event workspace</a><button type="button" onClick={exportRecovery}>Download retained recovery copy</button></section>;
   const lawnTennis=/tennis/i.test(f.eventTitle)&&!/table/i.test(f.eventTitle);
   if (!f.actualStartedAt) return <section className={styles.empty}><h1>Match has not started</h1><p>Start this match from Fixtures on its scheduled day before scoring.</p><a href={`/admin/fixtures?event=${f.eventId}`}>Open fixtures</a><button type="button" onClick={exportRecovery}>Download recovery copy</button></section>;
@@ -217,32 +259,36 @@ export function OfflineScorer() {
     <header className={styles.matchHeader}><div><p>{f.eventTitle} · {f.stage}</p><h1>{f.participantALabel} <span>vs</span> {f.participantBLabel}</h1><small>{f.venue ?? "Venue to be confirmed"}</small></div><details className={styles.syncState}><summary>Sync details</summary><b>Local r{record.localRevision}</b><span>Server v{f.serverVersion}</span></details></header>
 
     <div className={styles.statusRow}>
-      <label>Status <select aria-label="Match status" value={record.status} onChange={event => void commit(p, event.target.value as ScoreStatus, true)}><option value="live">Live</option><option value="paused">Paused</option><option value="final">Final</option><option value="cancelled">Cancelled</option></select></label>
-      <button type="button" onClick={() => void undo()} disabled={!record.history.length}>Undo</button>
+      <label>Status <select aria-label="Match status" value={record.status} disabled={finished || cancelled || ending} onChange={event => void commit(p, event.target.value as ScoreStatus, true)}><option value="live">Live</option><option value="paused">Paused</option><option value="final" disabled>Finished</option><option value="cancelled">Cancelled</option></select></label>
+      {!finished && !cancelled && <button className={styles.endMatch} type="button" disabled={ending} onClick={() => void endMatch()}>{ending ? "Ending…" : "End Match"}</button>}
+      {finished && <button type="button" onClick={() => setCorrectionFixture(correcting ? null : record.id)}>{correcting ? "Lock final score" : "Correct final score"}</button>}
+      <button type="button" onClick={() => void undo()} disabled={!record.history.length || finished || cancelled || ending}>Undo</button>
       <button type="button" onClick={() => void sync()} disabled={!record.pending || !online || syncing}>{syncing ? "Syncing…" : "Sync now"}</button>
     </div>
 
+    <fieldset className={styles.scoreFields} disabled={locked}>
     {f.scoreTemplate === "cricket" && <><label className={styles.innings}>Innings<select value={String(p.innings ?? "First innings")} onChange={event => change("innings", event.target.value)}><option>First innings</option><option>Second innings</option></select></label><div className={styles.cricketGrid}>{["A","B"].map(side => <section key={side} className={styles.teamControl}><h3>{side === "A" ? f.participantALabel : f.participantBLabel}</h3><div className={styles.fieldRow}><label>Runs<input inputMode="numeric" value={String(p[`team${side}_runs`] ?? 0)} onChange={e => change(`team${side}_runs`, e.target.value)} /></label><label>Wickets<input inputMode="numeric" value={String(p[`team${side}_wickets`] ?? 0)} onChange={e => change(`team${side}_wickets`, e.target.value)} /></label><label>Overs<input inputMode="decimal" value={String(p[`team${side}_overs`] ?? "0.0")} onChange={e => change(`team${side}_overs`, e.target.value)} /></label></div></section>)}</div></>}
     {f.scoreTemplate === "football" && <div className={styles.scoreGrid}><ScoreControl label={f.participantALabel} value={number(p,"teamA_goals")} onChange={v => change("teamA_goals",String(v))}/><ScoreControl label={f.participantBLabel} value={number(p,"teamB_goals")} onChange={v => change("teamB_goals",String(v))}/></div>}
     {f.scoreTemplate === "basketball" && <div className={styles.scoreGrid}><ScoreControl label={f.participantALabel} value={number(p,"teamA_score")} steps={[1,2,3]} onChange={v => change("teamA_score",String(v))}/><ScoreControl label={f.participantBLabel} value={number(p,"teamB_score")} steps={[1,2,3]} onChange={v => change("teamB_score",String(v))}/></div>}
     {f.scoreTemplate === "football" && <><label className={styles.innings}>Match phase<select value={String(p.period ?? "First half")} onChange={e => change("period", e.target.value)}>{["First half", "Half-time", "Second half", "Extra time", "Penalties"].map(value => <option key={value}>{value}</option>)}</select></label><label className={styles.summary}>Penalty shootout (if needed)<input maxLength={160} value={String(p.penalties ?? "")} onChange={e => change("penalties", e.target.value)} placeholder="e.g. 4–3" /></label></>}
     {f.scoreTemplate === "basketball" && <label className={styles.innings}>Quarter<select value={String(p.quarter ?? "Q1")} onChange={e => change("quarter", e.target.value)}>{["Q1", "Q2", "Q3", "Q4", "Overtime"].map(value => <option key={value}>{value}</option>)}</select></label>}
-    {(f.scoreTemplate === "football" || f.scoreTemplate === "basketball") && <ClockControl payload={p} countdown={f.scoreTemplate === "basketball"} commit={payload => void commit(payload, record.status, true)} />}
+    {(f.scoreTemplate === "football" || f.scoreTemplate === "basketball") && <ClockControl payload={p} countdown={f.scoreTemplate === "basketball"} live={record.status === "live"} commit={payload => void commit(payload, record.status, true)} />}
     {(f.scoreTemplate === "badminton" || f.scoreTemplate === "set_based") && <><p>{lawnTennis ? "Current set · games" : "Current set · points"}</p><div className={styles.scoreGrid}><ScoreControl label={f.participantALabel} value={number(p,"teamA_points")} onChange={v => change("teamA_points",String(v))}/><ScoreControl label={f.participantBLabel} value={number(p,"teamB_points")} onChange={v => change("teamB_points",String(v))}/></div><button className={styles.finishSet} type="button" disabled={number(p,"teamA_points")===number(p,"teamB_points") || (Array.isArray(p.sets) ? p.sets.length : 0)>=Number(p.best_of ?? 3)} onClick={() => void commit({ ...p, sets: [...(Array.isArray(p.sets) ? p.sets : []), { teamA:number(p,"teamA_points"),teamB:number(p,"teamB_points") }], teamA_points:"0",teamB_points:"0" }, record.status, true)}>Finish current set</button></>}
     {(f.scoreTemplate === "badminton" || f.scoreTemplate === "set_based") && <><label className={styles.innings}>Best of<select value={String(p.best_of ?? 3)} onChange={e => change("best_of", Number(e.target.value))}>{[1,3,5,7,9].map(value => <option key={value} value={value}>{value} sets</option>)}</select></label>{Array.isArray(p.sets) && p.sets.length > 0 && <p className={styles.sets}>Completed sets: {p.sets.map((set, index) => { const s = set as { teamA: number; teamB: number }; return <span key={index}>{s.teamA}–{s.teamB}</span>; })}</p>}</>}
     {f.scoreTemplate === "generic" && !/chess/i.test(f.eventTitle) && <div className={styles.scoreGrid}><ScoreControl label={f.participantALabel} value={number(p,"teamA_score")} onChange={v => change("teamA_score",String(v))}/><ScoreControl label={f.participantBLabel} value={number(p,"teamB_score")} onChange={v => change("teamB_score",String(v))}/></div>}
     {["generic", "badminton", "set_based"].includes(f.scoreTemplate) && <label className={styles.summary}>Outcome<select aria-label="Match outcome" value={String(p.winner ?? "")} onChange={e => change("winner", e.target.value)}><option value="">Select outcome</option><option>{f.participantALabel}</option><option>{f.participantBLabel}</option>{f.scoreTemplate === "generic" && <option value="Draw">Draw</option>}</select></label>}
 
     <label className={styles.summary}>Ground update / outcome<textarea maxLength={500} value={String(p.summary ?? "")} onChange={e => change("summary",e.target.value)} placeholder="Short public match update" /></label>
+    </fieldset>
     {f.scoreTemplate === "cricket" && !f.internalCricket && <div className={styles.providerNote}><p>CricHeroes is the official cricket source. Offline scores stay private until this device score is checked against the official scorecard.</p><div className={styles.providerForm}><input type="url" value={cricHeroesUrl} onChange={event => setCricHeroesUrl(event.target.value)} placeholder="https://cricheroes.com/…"/><button type="button" disabled={Boolean(record.pending) || !online || !cricHeroesUrl} onClick={() => void reconcileCricket()}>Reconciled &amp; publish</button></div></div>}
     <footer className={styles.actions}><button type="button" onClick={exportRecovery}>Download recovery copy</button><label className={styles.importButton}>Import recovery<input type="file" accept="application/json,.json" onChange={event => { const file = event.target.files?.[0]; if (file) void importRecovery(file); }} /></label><button type="button" onClick={() => void release()}>Release this device</button></footer>
     <p className={styles.message} aria-live="polite">{message}</p>
   </div>;
 }
 
-function ClockControl({ payload, countdown, commit }: { payload: Record<string, unknown>; countdown: boolean; commit: (payload: Record<string, unknown>) => void }) {
-  const seconds = matchClockSeconds(payload, countdown);
-  const running = payload.clock_running === true;
+function ClockControl({ payload, countdown, live, commit }: { payload: Record<string, unknown>; countdown: boolean; live: boolean; commit: (payload: Record<string, unknown>) => void }) {
+  const seconds = matchClockSeconds(live ? payload : { ...payload, clock_running: false }, countdown);
+  const running = live && payload.clock_running === true;
   const update = (nextSeconds: number, nextRunning = running) => commit({ ...payload, clock_seconds: Math.max(0, nextSeconds), clock_running: nextRunning, clock_started_at: nextRunning ? new Date().toISOString() : null });
-  return <section className={styles.clock}><p>{countdown ? "Game clock" : "Match clock"}</p><strong>{formatMatchClock(seconds)}</strong><div><button type="button" onClick={() => update(seconds, !running)}>{running ? "Pause clock" : "Start clock"}</button><button type="button" onClick={() => update(seconds - 60)}>−1 min</button><button type="button" onClick={() => update(seconds + 60)}>+1 min</button></div></section>;
+  return <section className={styles.clock}><p>{countdown ? "Game clock" : "Match clock"}</p><strong>{formatMatchClock(seconds)}</strong>{live && <div><button type="button" onClick={() => update(seconds, !running)}>{running ? "Pause clock" : "Start clock"}</button><button type="button" onClick={() => update(seconds - 60)}>−1 min</button><button type="button" onClick={() => update(seconds + 60)}>+1 min</button></div>}</section>;
 }
