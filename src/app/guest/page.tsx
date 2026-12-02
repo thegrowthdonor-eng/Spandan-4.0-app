@@ -9,6 +9,7 @@ export const metadata = {
 };
 
 const destinations = [
+  { href: "/live", title: "Live Ground", detail: "Live match scores, final results and upcoming fixtures.", path: "M3 12h4l3-6 4 12 3-6h4" },
   { href: "/schedule", title: "Programme schedule", detail: "Daily timings, venues and reporting calls.", path: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" },
   { href: "/standings", title: "Results & standings", detail: "Verified winners and the batch leaderboard.", path: "M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.45 1-1 1H8c-.55 0-1 .45-1 1v1h10v-1c0-.55-.45-1-1-1h-1c-.55 0-1-.45-1-1v-2.34M18 4H6v7a6 6 0 0 0 12 0V4Z" },
   { href: "/notices", title: "Campus circulars", detail: "Official announcements and venue alerts.", path: "m3 11 18-5v12L3 13v-2zM11.6 16.8a3 3 0 1 1-5.8-1.6" },
@@ -33,7 +34,7 @@ export default function GuestDirectoryPage() {
         <section className={styles.hero}>
           <p className={styles.eyebrow}><span>Public directory</span> SPANDAN 4.0 · ASMC Firozabad</p>
           <h1>Festival information,<br /><em>open to everyone.</em></h1>
-          <p>Browse the official programme, verified results, event guide and campus updates.</p>
+          <p>Follow live scores, browse the official programme and check campus updates.</p>
         </section>
 
         <section className={styles.accessNote} aria-label="Guest access details">

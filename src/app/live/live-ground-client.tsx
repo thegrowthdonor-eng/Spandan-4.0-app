@@ -32,11 +32,11 @@ function LiveCard({ item, now }: { item: LiveGroundItem; now: number }) {
   </article>;
 }
 
-export function LiveGroundClient() {
-  const [data, setData] = useState<LiveGroundPayload | null>(null);
+export function LiveGroundClient({ initialData }: { initialData: LiveGroundPayload | null }) {
+  const [data, setData] = useState(initialData);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState(() => initialData ? Date.parse(initialData.serverTime) : 0);
   const [serverOffset, setServerOffset] = useState(0);
   const load = useCallback(async () => {
     setRefreshing(true);
